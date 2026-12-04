@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>中国支付体系运行宏观趋势 BI 仪表盘 (DuckDB + Ollama)</title>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --text: #1e293b;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding-bottom: 48px;
+    }
+    .header {
+      background: #0f172a;
+      color: #fff;
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    }
+    .header h1 { font-size: 18px; font-weight: 600; }
+    .header .subtitle { font-size: 12px; color: #94a3b8; }
+    .header-badges { display: flex; gap: 8px; flex-wrap: wrap; }
+    .badge-pill {
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .db-badge { background: #1e293b; border: 1px solid #334155; color: #38bdf8; }
+    .ai-badge { background: #1e1b4b; border: 1px solid #4338ca; color: #c7d2fe; }
+
+    .container { max-width: 1480px; margin: 0 auto; padding: 18px 24px 0; }
+    .btn {
+      padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border);
+      background: #f1f5f9; color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer;
+    }
+    .btn:hover { background: #e2e8f0; }
+    .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-primary:disabled { background: #93c5fd; border-color: #93c5fd; cursor: not-allowed; }
+
+    /* AI Panel */
+    .ai-panel {
+      background: var(--card);
+      border: 1px solid #c7d2fe;
+      border-left: 4px solid #4f46e5;
+      border-radius: 10px;
+      padding: 16px 18px;
+      margin-bottom: 16px;
+      box-shadow: var(--shadow);
+    }
+    .ai-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px; }
+    .ai-title { font-size: 15px; font-weight: 600; color: #1e1b4b; }
+    .ai-controls { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); }
+    .ai-input-row { display: flex; gap: 10px; margin-bottom: 10px; }
+    .ai-input-row input {
+      flex: 1; padding: 9px 14px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; outline: none;
+    }
+    .ai-input-row input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,70,229,0.12); }
+    .ai-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip {
+      font-size: 12px; background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0;
+      padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    }
+    .chip:hover { background: #e0e7ff; color: #3730a3; border-color: #c7d2fe; }
+    .ai-result { margin-top: 12px; display: none; }
+    .ai-result.show { display: block; }
+    .ai-error { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; border-radius: 8px; padding: 10px 14px; font-size: 13px; white-space: pre-wrap; }
+    .sql-box {
+      background: #0f172a; color: #e2e8f0; padding: 10px 14px; border-radius: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
+      overflow-x: auto; margin: 8px 0 12px; white-space: pre-wrap;
+    }
+
+    /* Toolbar */
+    .toolbar {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px 16px; margin-bottom: 16px; box-shadow: var(--shadow);
+    }
+    .seg-group { display: inline-flex; background: #f1f5f9; padding: 3px; border-radius: 8px; }
+    .seg-btn {
+      padding: 6px 14px; border: none; background: transparent; border-radius: 6px;
+      font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer;
+    }
+    .seg-btn.active { background: #fff; color: var(--primary); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+
+    /* KPI Grid */
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 16px; }
+    .kpi-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 16px 18px; box-shadow: var(--shadow);
+    }
+    .kpi-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .kpi-label { font-size: 13px; color: var(--muted); font-weight: 500; }
+    .kpi-period { font-size: 11px; background: #eff6ff; color: #1d4ed8; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+    .kpi-value { font-size: 26px; font-weight: 700; margin-bottom: 4px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+    .up { color: var(--success); font-weight: 600; }
+    .down { color: var(--danger); font-weight: 600; }
+
+    /* Charts Grid */
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 16px 18px; box-shadow: var(--shadow); margin-bottom: 16px;
+    }
+    .grid-2 .card { margin-bottom: 0; }
+    .card-title { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
+    .card-hint { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+    .chart-box { width: 100%; height: 320px; }
+
+    /* Table */
+    .table-controls { display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; align-items: center; }
+    .table-controls input, .table-controls select {
+      padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px;
+    }
+    .table-wrap { max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { position: sticky; top: 0; background: #f8fafc; text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); font-weight: 600; color: #334155; }
+    td { padding: 7px 12px; border-bottom: 1px solid #f1f5f9; }
+    tr:hover td { background: #f8fafc; }
+    .tag-ok { background: #d1fae5; color: #065f46; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+    .tag-warn { background: #fef3c7; color: #92400e; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+
+    @media (max-width: 1100px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<header class="header">
+  <div>
+    <h1>中国支付体系运行宏观趋势 BI 仪表盘</h1>
+    <div class="subtitle">数据源：中国支付清算协会官方运行报告 (PDF) · 本地 Ollama 结构化抽取 + DuckDB</div>
+  </div>
+  <div class="header-badges">
+    <span class="badge-pill ai-badge" id="aiModelBadge">🤖 Ollama: 加载中...</span>
+    <span class="badge-pill db-badge" id="dbStatusBadge">🦆 连接 DuckDB 中...</span>
+  </div>
+</header>
+
+<div class="container">
+  <!-- AI ChatBI -->
+  <section class="ai-panel">
+    <div class="ai-header">
+      <div class="ai-title">✨ AI 自然语言查宏观库（Text-to-SQL）</div>
+      <div class="ai-controls">
+        <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+          <input type="checkbox" id="chkThink" /> 开启深度思考
+        </label>
+        <button class="btn" id="btnClearAi" style="padding:3px 8px;font-size:12px;">清空结果</button>
+      </div>
+    </div>
+    <div class="ai-input-row">
+      <input type="text" id="aiQuestionInput" placeholder="输入自然语言问题，例如：对比各季度的移动支付金额和同比增速" />
+      <button class="btn btn-primary" id="btnAskAi">发送查询</button>
+    </div>
+    <div class="ai-chips">
+      <span class="chip" onclick="quickAsk(this.textContent)">对比各季度的移动支付业务金额和网上支付业务金额</span>
+      <span class="chip" onclick="quickAsk(this.textContent)">列出所有季度的信用卡逾期半年未偿信贷总额及占比</span>
+      <span class="chip" onclick="quickAsk(this.textContent)">对比银联跨行和网联清算平台各季度的处理业务金额</span>
+      <span class="chip" onclick="quickAsk(this.textContent)">统计每个报告期各抽取了多少条指标以及原文校验通过率</span>
+    </div>
+    <div id="aiResultBox" class="ai-result"></div>
+  </section>
+
+  <!-- Period Type Switch -->
+  <div class="toolbar">
+    <div style="display:flex;align-items:center;gap:12px;">
+      <span style="font-size:13px;font-weight:600;color:var(--muted);">统计周期视图：</span>
+      <div class="seg-group">
+        <button class="seg-btn active" id="btnQuarter" onclick="switchPeriodType('QUARTER')">季度趋势 (QUARTER)</button>
+        <button class="seg-btn" id="btnYear" onclick="switchPeriodType('YEAR')">年度趋势 (YEAR)</button>
+      </div>
+    </div>
+    <div style="font-size:12px;color:var(--muted);" id="periodSummary">加载中...</div>
+  </div>
+
+  <!-- KPI Cards -->
+  <div class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">非现金支付业务金额</span>
+        <span class="kpi-period" id="kpiP1">--</span>
+      </div>
+      <div class="kpi-value" id="kpiNoncash">--</div>
+      <div class="kpi-sub" id="kpiNoncashSub">同比: --</div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">移动支付业务金额</span>
+        <span class="kpi-period" id="kpiP2">--</span>
+      </div>
+      <div class="kpi-value" id="kpiMobile">--</div>
+      <div class="kpi-sub" id="kpiMobileSub">同比: --</div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">银行卡在用发卡总量</span>
+        <span class="kpi-period" id="kpiP3">--</span>
+      </div>
+      <div class="kpi-value" id="kpiCard">--</div>
+      <div class="kpi-sub" id="kpiCardSub">环比: --</div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">信用卡逾期半年未偿占比</span>
+        <span class="kpi-period" id="kpiP4">--</span>
+      </div>
+      <div class="kpi-value" id="kpiOverdue">--</div>
+      <div class="kpi-sub" id="kpiOverdueSub">信用风控核心指标</div>
+    </div>
+  </div>
+
+  <!-- Charts Row 1 -->
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title">电子支付渠道演进：移动支付 vs 网上支付（万亿元）</div>
+      <div class="card-hint">柱状图对比银行移动支付、网上支付与非银机构网络支付规模</div>
+      <div id="chartEpay" class="chart-box"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">信用卡授信与逾期风控趋势</div>
+      <div class="card-hint">左轴：逾期半年未偿信贷总额（亿元） · 右轴：占应偿信贷余额比例（%）</div>
+      <div id="chartRisk" class="chart-box"></div>
+    </div>
+  </div>
+
+  <!-- Charts Row 2 -->
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title">银行卡发卡结构与人均持卡量</div>
+      <div class="card-hint">堆叠柱：借记卡 vs 信用卡（亿张） · 折线：人均持卡（张）</div>
+      <div id="chartCards" class="chart-box"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">支付清算通道规模对比（万亿元）</div>
+      <div class="card-hint">对比银联跨行支付系统与网联清算平台处理金额</div>
+      <div id="chartClearing" class="chart-box"></div>
+    </div>
+  </div>
+
+  <!-- Audit Table -->
+  <div class="card">
+    <div class="card-title">结构化指标明细与原文校验审计表</div>
+    <div class="card-hint">所有数值均附带原文交叉校验状态与官方来源链接</div>
+    <div class="table-controls">
+      <input type="text" id="tblSearch" placeholder="搜索指标名或期数 (如 2026Q3 / 移动支付)..." style="width:280px;" oninput="renderAuditTable()" />
+      <select id="tblCategory" onchange="renderAuditTable()">
+        <option value="ALL">全部板块</option>
+        <option value="银行账户">银行账户</option>
+        <option value="非现金支付">非现金支付</option>
+        <option value="银行卡">银行卡</option>
+        <option value="电子支付">电子支付</option>
+        <option value="支付系统">支付系统</option>
+      </select>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>报告期</th>
+            <th>板块</th>
+            <th>指标名称</th>
+            <th>数值</th>
+            <th>单位</th>
+            <th>同比 (%)</th>
+            <th>环比 (%)</th>
+            <th>原文校验</th>
+            <th>来源</th>
+          </tr>
+        </thead>
+        <tbody id="auditTbody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+let currentPeriodType = 'QUARTER';
+let allRecords = [];
+const charts = {};
+
+function escapeHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
+}
+
+function initCharts() {
+  ['chartEpay', 'chartRisk', 'chartCards', 'chartClearing'].forEach(id => {
+    charts[id] = echarts.init(document.getElementById(id));
+  });
+  window.addEventListener('resize', () => Object.values(charts).forEach(c => c.resize()));
+}
+
+async function initApp() {
+  initCharts();
+  try {
+    const res = await fetch('/api/meta');
+    if (!res.ok) throw new Error(await res.text());
+    const meta = await res.json();
+    document.getElementById('aiModelBadge').textContent = `🤖 Ollama: ${meta.ollama_model}`;
+    document.getElementById('dbStatusBadge').textContent =
+      `🦆 DuckDB · ${meta.total_rows} 条指标 (校验通过 ${meta.verified_rows}/${meta.total_rows})`;
+    await loadMacroData('QUARTER');
+  } catch (err) {
+    document.getElementById('dbStatusBadge').textContent = '❌ 数据库连接失败';
+    document.getElementById('periodSummary').textContent = err.message;
+  }
+}
+
+function switchPeriodType(type) {
+  currentPeriodType = type;
+  document.getElementById('btnQuarter').classList.toggle('active', type === 'QUARTER');
+  document.getElementById('btnYear').classList.toggle('active', type === 'YEAR');
+  loadMacroData(type);
+}
+
+async function loadMacroData(type) {
+  const res = await fetch(`/api/macro?period_type=${type}`);
+  const data = await res.json();
+  allRecords = data.records || [];
+
+  document.getElementById('periodSummary').textContent =
+    data.periods.length
+      ? `当前展示 ${data.periods.length} 期数据：${data.periods[0]} 至 ${data.periods[data.periods.length - 1]}`
+      : `当前周期 (${type}) 暂无数据，请先运行 pcac_etl_duckdb.py 抽取入库。`;
+
+  renderKpis(data.latest_period, data.latest_kpis);
+  renderCharts(data.periods, data.series);
+  renderAuditTable();
+}
+
+function fmtGrowth(label, val) {
+  if (val === null || val === undefined) return `${label}: --`;
+  const cls = val >= 0 ? 'up' : 'down';
+  const sign = val >= 0 ? '+' : '';
+  return `${label}: <span class="${cls}">${sign}${val}%</span>`;
+}
+
+function renderKpis(latestPeriod, kpis) {
+  ['kpiP1', 'kpiP2', 'kpiP3', 'kpiP4'].forEach(id => {
+    document.getElementById(id).textContent = latestPeriod || '--';
+  });
+
+  const setKpi = (valId, subId, item) => {
+    if (!item) {
+      document.getElementById(valId).textContent = '--';
+      document.getElementById(subId).textContent = '暂无数据';
+      return;
+    }
+    document.getElementById(valId).textContent = `${item.metric_value} ${item.unit}`;
+    document.getElementById(subId).innerHTML = `${fmtGrowth('同比', item.yoy_pct)} &nbsp;|&nbsp; ${fmtGrowth('环比', item.qoq_pct)}`;
+  };
+
+  setKpi('kpiNoncash', 'kpiNoncashSub', kpis.noncash_amt);
+  setKpi('kpiMobile', 'kpiMobileSub', kpis.mobile_amt);
+  setKpi('kpiCard', 'kpiCardSub', kpis.card_total);
+  setKpi('kpiOverdue', 'kpiOverdueSub', kpis.overdue_ratio);
+}
+
+function renderCharts(periods, s) {
+  // 1. Electronic Payments
+  charts.chartEpay.setOption({
+    tooltip: { trigger: 'axis' },
+    legend: { top: 0 },
+    grid: { left: 55, right: 20, top: 36, bottom: 28 },
+    xAxis: { type: 'category', data: periods },
+    yAxis: { type: 'value', name: '万亿元' },
+    series: [
+      { name: '移动支付', type: 'bar', data: s.mobile_amt, itemStyle: { color: '#2563eb', borderRadius: [3,3,0,0] } },
+      { name: '网上支付', type: 'bar', data: s.online_amt, itemStyle: { color: '#0ea5e9', borderRadius: [3,3,0,0] } },
+      { name: '非银网络支付', type: 'line', smooth: true, data: s.nonbank_amt, itemStyle: { color: '#f59e0b' }, lineStyle: { width: 2.5 } }
+    ]
+  }, true);
+
+  // 2. Credit Card Risk
+  charts.chartRisk.setOption({
+    tooltip: { trigger: 'axis' },
+    legend: { top: 0 },
+    grid: { left: 55, right: 50, top: 36, bottom: 28 },
+    xAxis: { type: 'category', data: periods },
+    yAxis: [
+      { type: 'value', name: '亿元' },
+      { type: 'value', name: '占比 %', splitLine: { show: false } }
+    ],
+    series: [
+      { name: '逾期半年未偿总额', type: 'bar', data: s.overdue_amt, itemStyle: { color: '#fca5a5', borderRadius: [3,3,0,0] } },
+      { name: '逾期占比 %', type: 'line', yAxisIndex: 1, smooth: true, data: s.overdue_ratio, itemStyle: { color: '#dc2626' }, lineStyle: { width: 2.5 } }
+    ]
+  }, true);
+
+  // 3. Bank Cards Structure
+  charts.chartCards.setOption({
+    tooltip: { trigger: 'axis' },
+    legend: { top: 0 },
+    grid: { left: 50, right: 50, top: 36, bottom: 28 },
+    xAxis: { type: 'category', data: periods },
+    yAxis: [
+      { type: 'value', name: '亿张' },
+      { type: 'value', name: '张/人', splitLine: { show: false } }
+    ],
+    series: [
+      { name: '借记卡', type: 'bar', stack: 'card', data: s.debit_card, itemStyle: { color: '#3b82f6' } },
+      { name: '信用卡/借贷合一', type: 'bar', stack: 'card', data: s.credit_card, itemStyle: { color: '#8b5cf6' } },
+      { name: '人均持卡', type: 'line', yAxisIndex: 1, smooth: true, data: s.card_per_capita, itemStyle: { color: '#10b981' }, lineStyle: { width: 2.5 } }
+    ]
+  }, true);
+
+  // 4. Clearing Systems
+  charts.chartClearing.setOption({
+    tooltip: { trigger: 'axis' },
+    legend: { top: 0 },
+    grid: { left: 55, right: 20, top: 36, bottom: 28 },
+    xAxis: { type: 'category', data: periods },
+    yAxis: { type: 'value', name: '万亿元' },
+    series: [
+      { name: '银联跨行支付', type: 'bar', data: s.unionpay_amt, itemStyle: { color: '#0284c7', borderRadius: [3,3,0,0] } },
+      { name: '网联清算平台', type: 'bar', data: s.netsunion_amt, itemStyle: { color: '#14b8a6', borderRadius: [3,3,0,0] } }
+    ]
+  }, true);
+}
+
+function renderAuditTable() {
+  const kw = document.getElementById('tblSearch').value.trim().toLowerCase();
+  const cat = document.getElementById('tblCategory').value;
+  const tbody = document.getElementById('auditTbody');
+
+  const filtered = allRecords.filter(r => {
+    if (cat !== 'ALL' && r.category !== cat) return false;
+    if (kw && !(r.period.toLowerCase().includes(kw) || r.metric_name.toLowerCase().includes(kw))) return false;
+    return true;
+  });
+
+  tbody.innerHTML = filtered.map(r => `
+    <tr>
+      <td><b>${escapeHtml(r.period)}</b></td>
+      <td>${escapeHtml(r.category)}</td>
+      <td>${escapeHtml(r.metric_name)}</td>
+      <td><b>${escapeHtml(r.metric_value)}</b></td>
+      <td>${escapeHtml(r.unit)}</td>
+      <td>${r.yoy_pct !== null ? r.yoy_pct + '%' : '--'}</td>
+      <td>${r.qoq_pct !== null ? r.qoq_pct + '%' : '--'}</td>
+      <td>${r.verified ? '<span class="tag-ok">✓ 原文校验通过</span>' : '<span class="tag-warn">! 需复核</span>'}</td>
+      <td><a href="${escapeHtml(r.source_url)}" target="_blank" style="color:var(--primary);text-decoration:none;">查看原文</a></td>
+    </tr>
+  `).join('');
+}
+
+// ================= AI 自然语言查库 =================
+function quickAsk(text) {
+  document.getElementById('aiQuestionInput').value = text;
+  submitAiQuestion();
+}
+
+async function submitAiQuestion() {
+  const input = document.getElementById('aiQuestionInput');
+  const btn = document.getElementById('btnAskAi');
+  const box = document.getElementById('aiResultBox');
+  const question = input.value.trim();
+  if (!question) return;
+
+  btn.disabled = true;
+  btn.textContent = '查询中...';
+  box.classList.add('show');
+  box.innerHTML = `<div style="font-size:13px;color:#4f46e5;">⏳ 正在调用本地 Ollama 生成 DuckDB SQL 并执行查询...</div>`;
+
+  try {
+    const res = await fetch('/api/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, think: document.getElementById('chkThink').checked })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || '请求失败');
+
+    let html = `
+      <div style="font-size:12px;color:var(--muted);">
+        ✅ 返回 <b>${data.row_count}</b> 行 · 耗时 <b>${data.elapsed_ms} ms</b> · 模型: <code>${escapeHtml(data.model)}</code>${data.retried ? ' (已自动纠错重试)' : ''}
+      </div>
+      <div class="sql-box">${escapeHtml(data.sql)}</div>
+    `;
+    if (data.rows.length === 0) {
+      html += `<div style="font-size:13px;color:#64748b;">查询成功，但没有匹配的记录。</div>`;
+    } else {
+      html += `<div class="table-wrap"><table><thead><tr>`;
+      data.columns.forEach(c => { html += `<th>${escapeHtml(c)}</th>`; });
+      html += `</tr></thead><tbody>`;
+      data.rows.forEach(row => {
+        html += `<tr>${row.map(cell => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`;
+      });
+      html += `</tbody></table></div>`;
+    }
+    box.innerHTML = html;
+  } catch (err) {
+    box.innerHTML = `<div class="ai-error">❌ ${escapeHtml(err.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '发送查询';
+  }
+}
+
+document.getElementById('btnAskAi').addEventListener('click', submitAiQuestion);
+document.getElementById('aiQuestionInput').addEventListener('keydown', e => { if (e.key === 'Enter') submitAiQuestion(); });
+document.getElementById('btnClearAi').addEventListener('click', () => {
+  document.getElementById('aiResultBox').classList.remove('show');
+  document.getElementById('aiResultBox').innerHTML = '';
+});
+
+initApp();
+</script>
+</body>
+</html>

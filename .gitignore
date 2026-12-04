@@ -1,0 +1,19 @@
+# Generated transaction data
+/mastercard_iso8583_mock.csv
+*.duckdb
+*.duckdb.wal
+
+# Python environments, caches, and test output
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local configuration and macOS metadata
+.env
+.env.*
+!.env.example
+.DS_Store

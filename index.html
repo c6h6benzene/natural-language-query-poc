@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mastercard ISO 8583 BI 仪表盘 (DuckDB + Ollama AI 版)</title>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --text: #1e293b;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding-bottom: 40px;
+    }
+    .header {
+      background: #0f172a;
+      color: #fff;
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    }
+    .header-title { display: flex; align-items: center; gap: 12px; }
+    .mc-logo { display: inline-flex; align-items: center; }
+    .mc-logo span { width: 20px; height: 20px; border-radius: 50%; display: inline-block; }
+    .mc-logo .red { background: #eb001b; }
+    .mc-logo .orange { background: #f79e1b; margin-left: -8px; opacity: 0.9; }
+    .header h1 { font-size: 18px; font-weight: 600; }
+    .header .subtitle { font-size: 12px; color: #94a3b8; }
+    .header-badges { display: flex; gap: 8px; flex-wrap: wrap; }
+    .db-badge {
+      background: #1e293b;
+      border: 1px solid #334155;
+      color: #38bdf8;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .ai-badge {
+      background: #1e1b4b;
+      border: 1px solid #4338ca;
+      color: #c7d2fe;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .container { max-width: 1480px; margin: 0 auto; padding: 18px 24px 0; }
+    .btn {
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #f1f5f9;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn:hover { background: #e2e8f0; }
+    .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-primary:disabled { background: #93c5fd; border-color: #93c5fd; cursor: not-allowed; }
+
+    /* AI ChatBI Card */
+    .ai-panel {
+      background: var(--card);
+      border: 1px solid #c7d2fe;
+      border-left: 4px solid #4f46e5;
+      border-radius: 10px;
+      padding: 16px 18px;
+      margin-bottom: 16px;
+      box-shadow: var(--shadow);
+    }
+    .ai-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .ai-title { font-size: 15px; font-weight: 600; color: #1e1b4b; display: flex; align-items: center; gap: 8px; }
+    .ai-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+    .ai-input-row { display: flex; gap: 10px; margin-bottom: 10px; }
+    .ai-input-row input {
+      flex: 1;
+      padding: 9px 14px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+      outline: none;
+    }
+    .ai-input-row input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,70,229,0.12); }
+    .ai-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+    .chip {
+      font-size: 12px;
+      background: #f1f5f9;
+      color: #334155;
+      border: 1px solid #e2e8f0;
+      padding: 4px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .chip:hover { background: #e0e7ff; color: #3730a3; border-color: #c7d2fe; }
+    .ai-result { margin-top: 12px; display: none; }
+    .ai-result.show { display: block; }
+    .ai-error {
+      background: #fef2f2;
+      color: #991b1b;
+      border: 1px solid #fecaca;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 13px;
+      white-space: pre-wrap;
+    }
+    .ai-meta {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .ai-context { font-size: 13px; color: var(--muted); margin-bottom: 8px; overflow-wrap: anywhere; }
+    .ai-details { font-size: 13px; margin-bottom: 12px; }
+    .ai-details summary { cursor: pointer; margin-bottom: 6px; }
+    .sql-box {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      overflow-x: auto;
+      margin-bottom: 12px;
+      white-space: pre-wrap;
+    }
+    .table-wrap {
+      max-height: 280px;
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    table.result-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    table.result-table th {
+      position: sticky;
+      top: 0;
+      background: #f8fafc;
+      text-align: left;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+      color: #334155;
+    }
+    table.result-table td {
+      padding: 7px 12px;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    table.result-table tr:hover td { background: #f8fafc; }
+
+    .filter-bar {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 14px;
+      box-shadow: var(--shadow);
+    }
+    .filter-group { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+    .filter-group label { color: var(--muted); font-weight: 500; }
+    .filter-group select, .filter-group input[type="date"] {
+      padding: 5px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 13px;
+      color: var(--text);
+      background: #fff;
+    }
+    .drill-badges { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #dbeafe;
+      color: #1e40af;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .badge button {
+      background: none; border: none; color: #1e40af;
+      cursor: pointer; font-weight: bold; font-size: 14px; line-height: 1;
+    }
+    .status-bar {
+      font-size: 12px; color: var(--muted); margin-bottom: 12px;
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    }
+    .alert-banner {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-left: 4px solid var(--danger);
+      color: #991b1b;
+      padding: 10px 16px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .alert-banner.show { display: flex; }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 16px; }
+    .kpi-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 16px 18px; box-shadow: var(--shadow);
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .kpi-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .kpi-label { font-size: 13px; color: var(--muted); font-weight: 500; }
+    .kpi-pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+    .pill-ok { background: #d1fae5; color: #065f46; }
+    .pill-warn { background: #fef3c7; color: #92400e; }
+    .pill-crit { background: #fee2e2; color: #991b1b; }
+    .kpi-value { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
+    .kpi-bottom { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; gap: 8px; }
+    .kpi-wow { font-size: 12px; color: var(--muted); }
+    .kpi-wow .up { color: var(--success); font-weight: 600; }
+    .kpi-wow .down { color: var(--danger); font-weight: 600; }
+    .sparkline { width: 110px; height: 34px; }
+
+    .grid-row-2 { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; margin-bottom: 16px; }
+    .grid-row-3 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 16px 18px; box-shadow: var(--shadow);
+    }
+    .card-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
+    .card-title { font-size: 15px; font-weight: 600; }
+    .card-hint { font-size: 12px; color: var(--muted); }
+    .chart-box { width: 100%; height: 320px; }
+    .chart-box-sm { width: 100%; height: 280px; }
+
+    @media (max-width: 1100px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .grid-row-2, .grid-row-3 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 600px) {
+      .kpi-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<header class="header">
+  <div class="header-title">
+    <div class="mc-logo"><span class="red"></span><span class="orange"></span></div>
+    <div>
+      <h1>Mastercard ISO 8583 趋势与监控 BI 仪表盘</h1>
+      <div class="subtitle">FastAPI + DuckDB 列式引擎 + 本地 Ollama 自然语言查库</div>
+    </div>
+  </div>
+  <div class="header-badges">
+    <div class="ai-badge" id="aiModelBadge">🤖 模型: 加载中...</div>
+    <div class="db-badge" id="dbStatusBadge">🦆 连接 DuckDB 中...</div>
+  </div>
+</header>
+
+<div class="container">
+  <!-- AI Natural Language Query Box -->
+  <section class="ai-panel">
+    <div class="ai-header">
+      <div class="ai-title">✨ AI 自然语言查库（Text-to-SQL）</div>
+      <div class="ai-controls">
+        <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+          <input type="checkbox" id="chkThink" /> 深度思考
+        </label>
+        <label for="aiScope">
+          查询范围
+          <select id="aiScope">
+            <option value="all">全库</option>
+            <option value="dashboard">沿用看板筛选和下钻</option>
+          </select>
+        </label>
+        <button class="btn" id="btnClearAi" style="padding:3px 8px;font-size:12px;">清空结果</button>
+      </div>
+    </div>
+    <div class="ai-input-row">
+      <input type="text" id="aiQuestionInput" aria-label="输入问数问题" maxlength="1000" placeholder="例如：9月15日 91 响应笔数最多的前3个小时是哪些？" />
+      <button class="btn btn-primary" id="btnAskAi">发送查询</button>
+    </div>
+    <div class="ai-chips">
+      <span class="chip" onclick="quickAsk(this.textContent)">按月份、地区汇总交易笔数和金额</span>
+      <span class="chip" onclick="quickAsk(this.textContent)">9月15日 91 响应笔数最多的前3个小时是哪些？</span>
+      <span class="chip" onclick="quickAsk(this.textContent)">按 MCC 行业统计净 GMV、授权笔数和授权成功率，按净 GMV 降序排列</span>
+      <span class="chip" onclick="quickAsk(this.textContent)">对比 HKG、USA、JPN 三个地区的冲正率和退款笔数</span>
+      <span class="chip" onclick="quickAsk(this.textContent)">找出授权成功率最低的前5天及其 91 响应笔数</span>
+    </div>
+    <div id="aiResultBox" class="ai-result" aria-live="polite"></div>
+  </section>
+
+  <!-- Global Filter Bar -->
+  <div class="filter-bar">
+    <div class="filter-group">
+      <label>日期范围:</label>
+      <input type="date" id="filterStartDate" />
+      <span>至</span>
+      <input type="date" id="filterEndDate" />
+    </div>
+    <div class="filter-group">
+      <label>币种 (DE49):</label>
+      <select id="filterCurrency">
+        <option value="ALL">全部币种</option>
+        <option value="344">HKD (344)</option>
+        <option value="840">USD (840)</option>
+        <option value="392">JPY (392)</option>
+      </select>
+    </div>
+    <div class="filter-group">
+      <label>地区 (DE43):</label>
+      <select id="filterRegion">
+        <option value="ALL">全部地区</option>
+        <option value="HKG">香港 (HKG)</option>
+        <option value="USA">美国 (USA)</option>
+        <option value="JPN">日本 (JPN)</option>
+      </select>
+    </div>
+    <div class="filter-group">
+      <label>渠道 (DE22):</label>
+      <select id="filterChannel">
+        <option value="ALL">全部渠道</option>
+        <option value="OFFLINE">线下 (NFC/芯片)</option>
+        <option value="ONLINE">线上电商 (810)</option>
+      </select>
+    </div>
+    <button class="btn" id="btnResetFilters">重置筛选</button>
+    <div class="drill-badges" id="drillBadges"></div>
+  </div>
+
+  <div class="status-bar">
+    <span id="datasetSummary">正在查询 DuckDB...</span>
+    <span>💡 交互提示：点击「授权成功率」或「净 GMV」中的任意日期可下钻当日拒付与时段；点击「MCC 行业对比」柱条可过滤该行业。</span>
+  </div>
+
+  <div id="alertBanner" class="alert-banner">
+    <div id="alertText"></div>
+    <button class="btn" id="btnJumpAnomaly" style="padding: 4px 10px; font-size: 12px;">下钻查看异常日</button>
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">净 GMV (折算 HKD)</span>
+        <span class="kpi-pill pill-ok" id="pillGmv">正常</span>
+      </div>
+      <div class="kpi-value" id="kpiGmv">--</div>
+      <div class="kpi-bottom">
+        <div class="kpi-wow" id="wowGmv">近7日环比: --</div>
+        <div id="sparkGmv" class="sparkline"></div>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">授权成功率 (Approval Rate)</span>
+        <span class="kpi-pill pill-ok" id="pillApproval">正常</span>
+      </div>
+      <div class="kpi-value" id="kpiApproval">--</div>
+      <div class="kpi-bottom">
+        <div class="kpi-wow" id="wowApproval">近7日环比: --</div>
+        <div id="sparkApproval" class="sparkline"></div>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">冲正率 (Reversal Rate)</span>
+        <span class="kpi-pill pill-ok" id="pillReversal">正常</span>
+      </div>
+      <div class="kpi-value" id="kpiReversal">--</div>
+      <div class="kpi-bottom">
+        <div class="kpi-wow" id="wowReversal">近7日环比: --</div>
+        <div id="sparkReversal" class="sparkline"></div>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">线下 NFC 渗透率 (DE22=071)</span>
+        <span class="kpi-pill pill-ok" id="pillNfc">趋势</span>
+      </div>
+      <div class="kpi-value" id="kpiNfc">--</div>
+      <div class="kpi-bottom">
+        <div class="kpi-wow" id="wowNfc">近7日环比: --</div>
+        <div id="sparkNfc" class="sparkline"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid-row-2">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">每日净 GMV 与授权笔数趋势</div>
+          <div class="card-hint">灰色背景带为周末区间 · 点击柱/点下钻单日明细</div>
+        </div>
+      </div>
+      <div id="chartGmvTrend" class="chart-box"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">授权成功率与冲正率监控</div>
+          <div class="card-hint">虚线为 SLA 预警基线 (90% / 85%) · 点击异常点下钻</div>
+        </div>
+      </div>
+      <div id="chartHealthTrend" class="chart-box"></div>
+    </div>
+  </div>
+
+  <div class="grid-row-3">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">线下支付方式演进（NFC 071 vs 芯片 051）</div>
+          <div class="card-hint">100% 堆叠面积图 · 剔除线上电商 (810)</div>
+        </div>
+      </div>
+      <div id="chartNfcTrend" class="chart-box-sm"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title" id="titleDecline">拒付原因 (DE39) 分布趋势</div>
+          <div class="card-hint">按日统计失败授权 · 红色高亮 91 (发卡行超时)</div>
+        </div>
+      </div>
+      <div id="chartDecline" class="chart-box-sm"></div>
+    </div>
+  </div>
+
+  <div class="grid-row-3">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">MCC 行业：周末 vs 工作日日均笔数对比</div>
+          <div class="card-hint">按周末增幅降序排列 · 点击柱条过滤全盘 MCC</div>
+        </div>
+      </div>
+      <div id="chartMcc" class="chart-box"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title" id="titleHeatmap">24 小时交易波峰波谷热力图（星期 × 小时）</div>
+          <div class="card-hint">颜色深浅为日均笔数 · 悬停查看时段平均授权成功率</div>
+        </div>
+      </div>
+      <div id="chartHeatmap" class="chart-box"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const MCC_NAMES = {
+  '5812': '正餐餐饮 (5812)',
+  '5814': '快餐咖啡 (5814)',
+  '5411': '商超零售 (5411)',
+  '7011': '酒店住宿 (7011)',
+  '4511': '航空旅游 (4511)',
+  '4111': '公共交通 (4111)',
+  '5732': '数码电子 (5732)',
+  '5999': '综合电商 (5999)'
+};
+const DOW_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+let metaInfo = null;
+let drillDate = null;
+let drillMcc = null;
+let worstAnomalyDate = null;
+const charts = {};
+let aiRequest = null;
+
+function escapeHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, s => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[s]));
+}
+
+// ================= AI 自然语言查询 =================
+function quickAsk(text) {
+  document.getElementById('aiQuestionInput').value = text;
+  submitAiQuestion();
+}
+
+function dashboardFilters() {
+  return {
+    start_date: document.getElementById('filterStartDate').value,
+    end_date: document.getElementById('filterEndDate').value,
+    currency: document.getElementById('filterCurrency').value,
+    region: document.getElementById('filterRegion').value,
+    channel: document.getElementById('filterChannel').value,
+    drill_date: drillDate,
+    drill_mcc: drillMcc
+  };
+}
+
+function setAiBusy(busy) {
+  const btn = document.getElementById('btnAskAi');
+  btn.disabled = busy;
+  btn.textContent = busy ? '查询中...' : '发送查询';
+}
+
+function formatRange({ start, end }) {
+  if (start && end && start > end) return '日期条件无交集';
+  if (start && end && start !== end) return `${start} 至 ${end}`;
+  return start || end || '无数据';
+}
+
+async function submitAiQuestion() {
+  const input = document.getElementById('aiQuestionInput');
+  const box = document.getElementById('aiResultBox');
+  const question = input.value.trim();
+  if (!question) return;
+
+  aiRequest?.abort();
+  const request = new AbortController();
+  aiRequest = request;
+  const useDashboard = document.getElementById('aiScope').value === 'dashboard';
+  const scope = useDashboard ? Object.fromEntries(
+    Object.entries(dashboardFilters()).filter(([, value]) => value && value !== 'ALL')
+  ) : null;
+  setAiBusy(true);
+  box.classList.add('show');
+  box.textContent = '正在解析问题并查询数据…';
+
+  try {
+    const res = await fetch('/api/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: request.signal,
+      body: JSON.stringify({
+        question,
+        think: document.getElementById('chkThink').checked,
+        dashboard_scope: scope
+      })
+    });
+    const data = await res.json();
+    if (aiRequest !== request) return;
+    if (!res.ok) {
+      throw new Error(typeof data.detail === 'string' ? data.detail : '查询参数有误，请检查问题和筛选条件。');
+    }
+
+    if (data.status === 'clarify' || data.status === 'unsupported') {
+      box.textContent = data.message;
+      if (data.status === 'clarify') input.focus();
+      return;
+    }
+
+    const filterNames = { region: '地区', currency: '币种', channel: '渠道', mcc: 'MCC' };
+    const filters = Object.entries(data.filters)
+      .map(([key, values]) => `${filterNames[key] || key} ${values.join('、') || '条件无交集'}`);
+    const details = data.metrics.map(({ label, definition }) => `${label}：${definition}`).join('\n');
+    let html = `
+      <div class="ai-meta">
+        <span>返回 <b>${escapeHtml(data.row_count)}</b> 行 · 耗时 <b>${escapeHtml(data.elapsed_ms)} ms</b> · <code>${escapeHtml(data.model)}</code>${data.thinking_fallback ? '（已回退普通模式）' : data.retried ? '（已重新解析）' : ''}</span>
+      </div>
+      <div class="ai-context">${data.scope === 'dashboard' ? '沿用看板筛选' : '全库查询'} · ${escapeHtml(formatRange(data.period))}
+        ${filters.length ? ' · ' + escapeHtml(filters.join(' · ')) : ''}
+        <br>数据覆盖 ${escapeHtml(formatRange(data.coverage))}${data.has_more ? ' · 已显示前 ' + escapeHtml(data.limit) + ' 行' : ''}</div>
+      <details class="ai-details"><summary>指标口径与查询 SQL</summary>
+        <div class="ai-context">${escapeHtml(details).replaceAll('\n', '<br>')}</div>
+        <div class="sql-box">${escapeHtml(data.sql)}\n参数 ${escapeHtml(JSON.stringify(data.params))}</div>
+      </details>
+    `;
+
+    if (data.rows.length === 0) {
+      html += `<div style="font-size:13px;color:#64748b;">查询成功，但没有匹配的记录。</div>`;
+    } else {
+      html += `<div class="table-wrap"><table class="result-table"><thead><tr>`;
+      data.columns.forEach(c => { html += `<th>${escapeHtml(c)}</th>`; });
+      html += `</tr></thead><tbody>`;
+      data.rows.forEach(row => {
+        html += `<tr>`;
+        row.forEach(cell => { html += `<td>${escapeHtml(cell ?? '—')}</td>`; });
+        html += `</tr>`;
+      });
+      html += `</tbody></table></div>`;
+    }
+    box.innerHTML = html;
+  } catch (err) {
+    if (aiRequest === request && err.name !== 'AbortError') {
+      box.innerHTML = `<div class="ai-error">${escapeHtml(err.message)}</div>`;
+    }
+  } finally {
+    if (aiRequest === request) {
+      aiRequest = null;
+      setAiBusy(false);
+    }
+  }
+}
+
+document.getElementById('btnAskAi').addEventListener('click', submitAiQuestion);
+document.getElementById('aiQuestionInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.isComposing) submitAiQuestion();
+});
+document.getElementById('btnClearAi').addEventListener('click', () => {
+  aiRequest?.abort();
+  aiRequest = null;
+  setAiBusy(false);
+  document.getElementById('aiResultBox').classList.remove('show');
+  document.getElementById('aiResultBox').textContent = '';
+});
+
+// ================= BI 仪表盘逻辑 =================
+function initCharts() {
+  const ids = [
+    'sparkGmv', 'sparkApproval', 'sparkReversal', 'sparkNfc',
+    'chartGmvTrend', 'chartHealthTrend', 'chartNfcTrend',
+    'chartDecline', 'chartMcc', 'chartHeatmap'
+  ];
+  ids.forEach(id => { charts[id] = echarts.init(document.getElementById(id)); });
+
+  const onDateClick = params => {
+    if (params.name && /^\d{4}-\d{2}-\d{2}$/.test(params.name)) {
+      drillDate = (drillDate === params.name) ? null : params.name;
+      fetchAndRender();
+    }
+  };
+  charts.chartGmvTrend.on('click', onDateClick);
+  charts.chartHealthTrend.on('click', onDateClick);
+
+  charts.chartMcc.on('click', params => {
+    const match = params.name && params.name.match(/\((\d{4})\)/);
+    if (match) {
+      drillMcc = (drillMcc === match[1]) ? null : match[1];
+      fetchAndRender();
+    }
+  });
+
+  window.addEventListener('resize', () => Object.values(charts).forEach(c => c.resize()));
+}
+
+async function initApp() {
+  initCharts();
+  try {
+    const res = await fetch('/api/meta');
+    if (!res.ok) throw new Error(await res.text());
+    metaInfo = await res.json();
+    document.getElementById('aiModelBadge').textContent = `🤖 Ollama: ${metaInfo.ollama_model}`;
+    document.getElementById('dbStatusBadge').textContent =
+      `🦆 DuckDB 已连接 · ${metaInfo.total_rows.toLocaleString()} 条授权明细`;
+    document.getElementById('filterStartDate').value = metaInfo.min_date;
+    document.getElementById('filterEndDate').value = metaInfo.max_date;
+    await fetchAndRender();
+  } catch (err) {
+    document.getElementById('dbStatusBadge').textContent = '❌ 数据库连接失败';
+    document.getElementById('datasetSummary').textContent = '错误: ' + err.message;
+  }
+}
+
+async function fetchAndRender() {
+  const t0 = performance.now();
+  const params = new URLSearchParams(Object.entries(dashboardFilters()).filter(([, value]) => value));
+
+  const badgesEl = document.getElementById('drillBadges');
+  badgesEl.innerHTML = '';
+  if (drillDate) {
+    badgesEl.innerHTML += `<span class="badge">单日下钻: ${drillDate} <button onclick="drillDate=null;fetchAndRender()">×</button></span>`;
+  }
+  if (drillMcc) {
+    badgesEl.innerHTML += `<span class="badge">MCC 下钻: ${MCC_NAMES[drillMcc] || drillMcc} <button onclick="drillMcc=null;fetchAndRender()">×</button></span>`;
+  }
+
+  const res = await fetch('/api/dashboard?' + params.toString());
+  const data = await res.json();
+  const elapsed = Math.round(performance.now() - t0);
+
+  document.getElementById('datasetSummary').textContent =
+    `DuckDB 实时聚合耗时: ${elapsed} ms · 覆盖天数: ${data.daily.length} 天`;
+
+  renderDashboard(data);
+}
+
+function renderDashboard({ daily, summary, mcc, heatmap }) {
+  const dates = daily.map(d => d.date);
+
+  let worstRate = 100;
+  worstAnomalyDate = null;
+
+  const gmvSeries = [], authSeries = [], appRateSeries = [], revRateSeries = [], nfcRateSeries = [], chipRateSeries = [];
+  const weekendAreas = [];
+  let inWeekend = false, wkStart = null;
+
+  daily.forEach((d, idx) => {
+    const appRate = +d.approval_rate.toFixed(2);
+    const revRate = d.reversal_rate === null ? null : +d.reversal_rate.toFixed(2);
+    const nfcRate = d.nfc_rate === null ? null : +d.nfc_rate.toFixed(1);
+    const chipRate = nfcRate === null ? null : +(100 - nfcRate).toFixed(1);
+
+    if (d.auth_cnt >= 50 && appRate < worstRate) {
+      worstRate = appRate;
+      worstAnomalyDate = d.date;
+    }
+
+    gmvSeries.push(Math.round(d.net_gmv));
+    authSeries.push(d.auth_cnt);
+    appRateSeries.push(appRate);
+    revRateSeries.push(revRate);
+    nfcRateSeries.push(nfcRate);
+    chipRateSeries.push(chipRate);
+
+    const isWk = d.dow >= 5;
+    if (isWk && !inWeekend) { inWeekend = true; wkStart = d.date; }
+    if ((!isWk || idx === daily.length - 1) && inWeekend) {
+      weekendAreas.push([{ xAxis: wkStart }, { xAxis: isWk ? d.date : daily[idx - 1].date }]);
+      inWeekend = false;
+    }
+  });
+
+  const { approval_rate: overallAppRate, reversal_rate: overallRevRate, nfc_rate: overallNfcRate, net_gmv: totalGmv } = summary;
+  const formatPercent = (rate, decimals) => rate === null ? '—' : rate.toFixed(decimals) + '%';
+  document.getElementById('kpiGmv').textContent = totalGmv === null ? '—' : 'HK$ ' + Math.round(totalGmv).toLocaleString();
+  document.getElementById('kpiApproval').textContent = formatPercent(overallAppRate, 2);
+  document.getElementById('kpiReversal').textContent = formatPercent(overallRevRate, 2);
+  document.getElementById('kpiNfc').textContent = formatPercent(overallNfcRate, 1);
+
+  setPill('pillApproval', overallAppRate === null ? ['无数据', ''] : overallAppRate < 85 ? ['P1 严重', 'pill-crit'] : overallAppRate < 90 ? ['P2 预警', 'pill-warn'] : ['SLA 达标', 'pill-ok']);
+  setPill('pillReversal', overallRevRate === null ? ['无数据', ''] : overallRevRate > 5 ? ['P1 严重', 'pill-crit'] : overallRevRate > 2.5 ? ['P2 预警', 'pill-warn'] : ['健康', 'pill-ok']);
+
+  const calcWoW = (arr, isAvg) => {
+    if (arr.length < 14 || arr.slice(-14).some(value => value === null)) return null;
+    const cur = arr.slice(-7).reduce((a, b) => a + b, 0) / (isAvg ? 7 : 1);
+    const prev = arr.slice(-14, -7).reduce((a, b) => a + b, 0) / (isAvg ? 7 : 1);
+    return prev ? ((cur - prev) / prev * 100) : 0;
+  };
+  renderWoW('wowGmv', calcWoW(gmvSeries, false));
+  renderWoW('wowApproval', calcWoW(appRateSeries, true));
+  renderWoW('wowReversal', calcWoW(revRateSeries, true), true);
+  renderWoW('wowNfc', calcWoW(nfcRateSeries, true));
+
+  const banner = document.getElementById('alertBanner');
+  if (worstAnomalyDate && worstRate < 90) {
+    const level = worstRate < 85 ? 'P1 严重告警' : 'P2 预警';
+    document.getElementById('alertText').innerHTML =
+      `🚨 <strong>${level}</strong>：检测到 <strong>${worstAnomalyDate}</strong> 授权成功率骤降至 <strong>${worstRate}%</strong>（低于 SLA 90% 基线），疑似发卡行超时 (DE39=91) 激增。`;
+    banner.classList.add('show');
+  } else {
+    banner.classList.remove('show');
+  }
+
+  renderSparkline('sparkGmv', gmvSeries.slice(-14), '#2563eb');
+  renderSparkline('sparkApproval', appRateSeries.slice(-14), '#10b981');
+  renderSparkline('sparkReversal', revRateSeries.slice(-14), '#f59e0b');
+  renderSparkline('sparkNfc', nfcRateSeries.slice(-14), '#8b5cf6');
+
+  charts.chartGmvTrend.setOption({
+    tooltip: { trigger: 'axis' },
+    legend: { top: 0, right: 10 },
+    grid: { left: 65, right: 55, top: 36, bottom: 28 },
+    xAxis: { type: 'category', data: dates, axisLabel: { fontSize: 11 } },
+    yAxis: [
+      { type: 'value', name: '净 GMV (HKD)', axisLabel: { formatter: v => (v / 1000).toFixed(0) + 'k' } },
+      { type: 'value', name: '授权笔数', splitLine: { show: false } }
+    ],
+    series: [
+      {
+        name: '净 GMV (HKD)', type: 'bar', data: gmvSeries,
+        itemStyle: { color: '#3b82f6', borderRadius: [3, 3, 0, 0] },
+        markArea: { silent: true, itemStyle: { color: 'rgba(148, 163, 184, 0.14)' }, data: weekendAreas }
+      },
+      {
+        name: '授权笔数', type: 'line', yAxisIndex: 1, data: authSeries,
+        smooth: true, showSymbol: false, lineStyle: { width: 2, color: '#f59e0b' }, itemStyle: { color: '#f59e0b' }
+      }
+    ]
+  }, true);
+
+  const minApp = Math.max(0, Math.floor(Math.min(...appRateSeries, 80) / 5) * 5 - 5);
+  charts.chartHealthTrend.setOption({
+    tooltip: { trigger: 'axis' },
+    legend: { top: 0, right: 10 },
+    grid: { left: 50, right: 50, top: 36, bottom: 28 },
+    xAxis: { type: 'category', data: dates, axisLabel: { fontSize: 11 } },
+    yAxis: [
+      { type: 'value', name: '成功率 %', min: minApp, max: 100 },
+      { type: 'value', name: '冲正率 %', min: 0, max: 6, splitLine: { show: false } }
+    ],
+    series: [
+      {
+        name: '授权成功率 %', type: 'line', data: appRateSeries,
+        smooth: false, symbolSize: 5, itemStyle: { color: '#10b981' },
+        markLine: {
+          silent: true, symbol: 'none',
+          data: [
+            { yAxis: 90, lineStyle: { color: '#f59e0b', type: 'dashed' }, label: { formatter: 'P2 90%', position: 'insideEndTop' } },
+            { yAxis: 85, lineStyle: { color: '#ef4444', type: 'dashed' }, label: { formatter: 'P1 85%', position: 'insideEndBottom' } }
+          ]
+        }
+      },
+      {
+        name: '冲正率 %', type: 'line', yAxisIndex: 1, data: revRateSeries,
+        smooth: true, showSymbol: false, lineStyle: { width: 1.8, color: '#6366f1' }, itemStyle: { color: '#6366f1' }
+      }
+    ]
+  }, true);
+
+  charts.chartNfcTrend.setOption({
+    tooltip: { trigger: 'axis', valueFormatter: v => v + '%' },
+    legend: { top: 0, right: 10 },
+    grid: { left: 45, right: 20, top: 32, bottom: 26 },
+    xAxis: { type: 'category', boundaryGap: false, data: dates, axisLabel: { fontSize: 11 } },
+    yAxis: { type: 'value', min: 0, max: 100, axisLabel: { formatter: '{value}%' } },
+    series: [
+      { name: 'NFC 非接 (071)', type: 'line', stack: 'pos', areaStyle: { opacity: 0.75 }, showSymbol: false, itemStyle: { color: '#8b5cf6' }, data: nfcRateSeries },
+      { name: '芯片插卡 (051)', type: 'line', stack: 'pos', areaStyle: { opacity: 0.6 }, showSymbol: false, itemStyle: { color: '#cbd5e1' }, data: chipRateSeries }
+    ]
+  }, true);
+
+  const decArr = drillDate ? daily.filter(d => d.date === drillDate) : daily;
+  document.getElementById('titleDecline').textContent =
+    drillDate ? `拒付原因 (DE39) 分布 — ${drillDate}` : '拒付原因 (DE39) 每日分布趋势';
+  charts.chartDecline.setOption({
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    legend: { top: 0, right: 10 },
+    grid: { left: 45, right: 20, top: 32, bottom: 26 },
+    xAxis: { type: 'category', data: decArr.map(d => d.date), axisLabel: { fontSize: 11 } },
+    yAxis: { type: 'value', name: '拒付笔数' },
+    series: [
+      { name: '91-发卡行超时', type: 'bar', stack: 'dec', itemStyle: { color: '#ef4444' }, data: decArr.map(d => d.dec91) },
+      { name: '51-余额不足', type: 'bar', stack: 'dec', itemStyle: { color: '#f59e0b' }, data: decArr.map(d => d.dec51) },
+      { name: '05-拒绝交易', type: 'bar', stack: 'dec', itemStyle: { color: '#64748b' }, data: decArr.map(d => d.dec05) }
+    ]
+  }, true);
+
+  charts.chartMcc.setOption({
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    legend: { top: 0, right: 10 },
+    grid: { left: 135, right: 55, top: 32, bottom: 24 },
+    xAxis: { type: 'value', name: '日均笔数' },
+    yAxis: { type: 'category', data: mcc.map(m => MCC_NAMES[m.mcc] || `其他 (${m.mcc})`), axisLabel: { fontSize: 12 } },
+    series: [
+      { name: '工作日日均', type: 'bar', data: mcc.map(m => m.wd_avg), itemStyle: { color: '#94a3b8', borderRadius: [0, 3, 3, 0] } },
+      {
+        name: '周末日均', type: 'bar', data: mcc.map(m => m.we_avg),
+        itemStyle: { color: '#2563eb', borderRadius: [0, 3, 3, 0] },
+        label: {
+          show: true, position: 'right', fontSize: 11, fontWeight: 600, color: '#1e40af',
+          formatter: p => {
+            const lift = mcc[p.dataIndex].lift;
+            return (lift >= 0 ? '+' : '') + lift + '%';
+          }
+        }
+      }
+    ]
+  }, true);
+
+  document.getElementById('titleHeatmap').textContent =
+    drillDate ? `24 小时交易分布 — ${drillDate}` : '24 小时交易波峰波谷热力图（星期 × 小时）';
+  const maxHeat = Math.max(1, ...heatmap.map(h => h[2]));
+  charts.chartHeatmap.setOption({
+    tooltip: {
+      position: 'top',
+      formatter: p => {
+        const [h, d, avgCnt, appRate] = p.data;
+        return `<strong>${DOW_LABELS[d]} ${String(h).padStart(2, '0')}:00</strong><br/>日均授权笔数: <b>${avgCnt}</b><br/>平均授权成功率: <b>${appRate}%</b>`;
+      }
+    },
+    grid: { left: 48, right: 20, top: 15, bottom: 48 },
+    xAxis: { type: 'category', data: Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')), splitArea: { show: true } },
+    yAxis: { type: 'category', data: DOW_LABELS, splitArea: { show: true }, inverse: true },
+    visualMap: {
+      min: 0, max: maxHeat, calculable: true, orient: 'horizontal', left: 'center', bottom: 0, itemHeight: 120,
+      inRange: { color: ['#eff6ff', '#93c5fd', '#2563eb', '#1e3a8a'] }
+    },
+    series: [{ type: 'heatmap', data: heatmap, emphasis: { itemStyle: { shadowBlur: 6, shadowColor: 'rgba(0,0,0,0.4)' } } }]
+  }, true);
+}
+
+function setPill(id, [text, cls]) {
+  const el = document.getElementById(id);
+  el.textContent = text;
+  el.className = 'kpi-pill ' + cls;
+}
+
+function renderWoW(id, val, invertColor = false) {
+  const el = document.getElementById(id);
+  if (val === null) { el.textContent = '近7日环比: 样本不足'; return; }
+  const sign = val >= 0 ? '+' : '';
+  const isGood = invertColor ? (val <= 0) : (val >= 0);
+  el.innerHTML = `近7日环比: <span class="${isGood ? 'up' : 'down'}">${sign}${val.toFixed(1)}%</span>`;
+}
+
+function renderSparkline(id, data, color) {
+  charts[id].setOption({
+    grid: { left: 2, right: 2, top: 4, bottom: 2 },
+    xAxis: { type: 'category', show: false, data: data.map((_, i) => i) },
+    yAxis: { type: 'value', show: false, min: 'dataMin' },
+    series: [{ type: 'line', data, smooth: true, showSymbol: false, lineStyle: { width: 2, color }, areaStyle: { color, opacity: 0.12 } }]
+  }, true);
+}
+
+['filterStartDate', 'filterEndDate', 'filterCurrency', 'filterRegion', 'filterChannel'].forEach(id => {
+  document.getElementById(id).addEventListener('change', fetchAndRender);
+});
+
+document.getElementById('btnResetFilters').addEventListener('click', () => {
+  drillDate = null;
+  drillMcc = null;
+  if (metaInfo) {
+    document.getElementById('filterStartDate').value = metaInfo.min_date;
+    document.getElementById('filterEndDate').value = metaInfo.max_date;
+  }
+  document.getElementById('filterCurrency').value = 'ALL';
+  document.getElementById('filterRegion').value = 'ALL';
+  document.getElementById('filterChannel').value = 'ALL';
+  fetchAndRender();
+});
+
+document.getElementById('btnJumpAnomaly').addEventListener('click', () => {
+  if (worstAnomalyDate) {
+    drillDate = worstAnomalyDate;
+    fetchAndRender();
+    document.getElementById('chartDecline').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+});
+
+initApp();
+</script>
+</body>
+</html>

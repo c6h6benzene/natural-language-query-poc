@@ -1,6 +1,6 @@
 # Generated transaction data
 /mastercard_duckdb_bi/mastercard_iso8583_mock.csv
-/paca_marco_bi/pcac_cache/
+/pcac_marco_bi/pcac_cache/
 *.duckdb
 *.duckdb.wal
 
